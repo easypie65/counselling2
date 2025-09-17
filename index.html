@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>청소년 상담 튜토리얼</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700&display=swap');
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #f0f4f8;
+            color: #334155;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 800px;
+            width: 95%;
+            background-color: #fff;
+            padding: 2rem;
+            border-radius: 1.5rem;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
+        }
+        .btn-category {
+            transition: all 0.2s ease-in-out;
+        }
+        .btn-category.active {
+            background-color: #3b82f6;
+            color: #fff;
+            box-shadow: 0 4px 6px rgba(59, 130, 246, 0.3);
+        }
+        .loading-spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border-left-color: #3b82f6;
+            animation: spin 1s ease infinite;
+            margin: 0 auto;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase 설정 (canvas 환경 변수 사용)
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId, sessionRef;
+
+        const initFirebase = async () => {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                userId = auth.currentUser.uid;
+                sessionRef = doc(collection(db, `artifacts/${appId}/public/data/counseling_sessions`), userId);
+                
+                console.log("Firebase initialized. User ID:", userId);
+            } catch (e) {
+                console.error("Firebase 초기화 중 오류 발생:", e);
+                // 오류 메시지 표시
+                document.getElementById('counseling-result').textContent = '데이터베이스 연결에 문제가 발생했습니다. 페이지를 새로고침해주세요.';
+                document.getElementById('result-section').classList.remove('hidden');
+            }
+        };
+
+        window.firebaseInit = initFirebase;
+        
+        window.saveStudentInfo = async (grade, studentClass, name) => {
+            const docData = {
+                userId: userId,
+                grade: grade,
+                studentClass: studentClass,
+                name: name,
+                createdAt: new Date(),
+                concerns: [],
+                counseling: ''
+            };
+            await setDoc(sessionRef, docData);
+            
+            // 실시간 업데이트 리스너 설정
+            onSnapshot(sessionRef, (doc) => {
+                if (doc.exists()) {
+                    const data = doc.data();
+                    const resultDiv = document.getElementById('counseling-result');
+                    const teacherEditTextarea = document.getElementById('teacher-edit-textarea');
+                    
+                    if (data.counseling && resultDiv.textContent !== data.counseling) {
+                        resultDiv.textContent = data.counseling;
+                        if (teacherEditTextarea) {
+                             teacherEditTextarea.value = data.counseling;
+                        }
+                    }
+                }
+            });
+        };
+
+        window.saveCounselingData = async (category, concern) => {
+            await setDoc(sessionRef, {
+                category: category,
+                concern: concern,
+                updatedAt: new Date(),
+                counseling: ''
+            }, { merge: true });
+        };
+
+        window.saveEditedCounseling = async (editedText) => {
+            await setDoc(sessionRef, {
+                counseling: editedText,
+                updatedAt: new Date()
+            }, { merge: true });
+            console.log("교정된 내용이 데이터베이스에 저장되었습니다.");
+        };
+    </script>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+
+    <div class="container mx-auto p-8 bg-white rounded-3xl shadow-lg">
+        <h1 class="text-3xl sm:text-4xl font-bold text-center text-blue-800 mb-2">청소년 마음 상담소</h1>
+        <p class="text-center text-gray-500 mb-8 text-base sm:text-lg">고민을 털어놓고 마음의 짐을 덜어보세요.</p>
+
+        <!-- 학생 정보 입력 섹션 -->
+        <div id="student-info-section">
+            <h2 class="text-xl font-semibold mb-4 text-blue-700">학생 정보를 입력해주세요.</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+                <input type="number" id="student-grade" placeholder="학년 (예: 3)" class="w-full p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <input type="number" id="student-class" placeholder="반 (예: 5)" class="w-full p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <input type="text" id="student-name" placeholder="이름 (예: 홍길동)" class="w-full p-3 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            </div>
+            <button id="start-counseling-btn" class="w-full bg-blue-500 text-white font-bold py-3 rounded-xl hover:bg-blue-600 transition-colors shadow-lg">상담 시작하기</button>
+        </div>
+
+        <!-- 상담 내용 섹션 (초기에는 숨김) -->
+        <div id="counseling-content-section" class="hidden">
+            <!-- 카테고리 선택 섹션 -->
+            <div id="category-section" class="mb-8">
+                <h2 class="text-xl font-semibold mb-4 text-blue-700">1. 고민 카테고리를 선택하세요.</h2>
+                <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+                    <button data-category="학습" class="btn-category bg-gray-200 text-gray-700 py-3 rounded-xl hover:bg-blue-200 hover:text-blue-800 font-bold transition">📚 학습</button>
+                    <button data-category="진로" class="btn-category bg-gray-200 text-gray-700 py-3 rounded-xl hover:bg-blue-200 hover:text-blue-800 font-bold transition">🧭 진로</button>
+                    <button data-category="친구" class="btn-category bg-gray-200 text-gray-700 py-3 rounded-xl hover:bg-blue-200 hover:text-blue-800 font-bold transition">👥 친구</button>
+                    <button data-category="가족" class="btn-category bg-gray-200 text-gray-700 py-3 rounded-xl hover:bg-blue-200 hover:text-blue-800 font-bold transition">👨‍👩‍👧‍👦 가족</button>
+                    <button data-category="정서" class="btn-category bg-gray-200 text-gray-700 py-3 rounded-xl hover:bg-blue-200 hover:text-blue-800 font-bold transition">❤️ 정서</button>
+                    <button data-category="기타" class="btn-category bg-gray-200 text-gray-700 py-3 rounded-xl hover:bg-blue-200 hover:text-blue-800 font-bold transition">✨ 기타</button>
+                </div>
+            </div>
+
+            <!-- 고민 입력 섹션 -->
+            <div id="input-section" class="mb-8">
+                <h2 class="text-xl font-semibold mb-4 text-blue-700">2. 고민 내용을 적어주세요.</h2>
+                <textarea id="concern-text" rows="6" placeholder="자유롭게 고민을 털어놓아도 괜찮아요. 비밀은 지켜질 거예요." class="w-full p-4 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none transition"></textarea>
+                <button id="submit-btn" class="w-full mt-4 bg-blue-500 text-white font-bold py-3 rounded-xl hover:bg-blue-600 transition-colors shadow-lg">상담 시작하기</button>
+            </div>
+
+            <!-- 교사 편집 모드 섹션 -->
+            <div class="flex justify-center mb-4">
+                 <button id="toggle-teacher-mode" class="px-4 py-2 text-sm text-blue-500 hover:text-blue-700 font-semibold transition-colors">
+                    교사 편집 모드
+                </button>
+            </div>
+            
+            <div id="teacher-mode-section" class="hidden">
+                 <h2 class="text-xl font-semibold mb-4 text-blue-700">교사 편집 모드</h2>
+                 <p class="mb-2 text-sm text-gray-500">학생의 고민 내용</p>
+                 <textarea id="teacher-edit-concern" rows="4" class="w-full p-4 rounded-xl border border-gray-300 bg-gray-50 focus:outline-none resize-none mb-4" readonly></textarea>
+                 <p class="mb-2 text-sm text-gray-500">상담 내용 편집</p>
+                 <textarea id="teacher-edit-textarea" rows="6" class="w-full p-4 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none mb-4"></textarea>
+                 <div class="flex justify-between">
+                     <button id="save-teacher-edit-btn" class="w-1/2 mr-2 bg-green-500 text-white font-bold py-3 rounded-xl hover:bg-green-600 transition-colors shadow-lg">수정 내용 저장</button>
+                     <button id="export-google-sheets-btn" class="w-1/2 ml-2 bg-gray-500 text-white font-bold py-3 rounded-xl hover:bg-gray-600 transition-colors shadow-lg">스프레드시트로 내보내기</button>
+                 </div>
+            </div>
+
+            <!-- 상담 결과 섹션 -->
+            <div id="result-section" class="hidden">
+                <h2 class="text-xl font-semibold mb-4 text-blue-700">3. 인공지능 상담사의 조언</h2>
+                <div id="loading" class="hidden">
+                    <div class="loading-spinner"></div>
+                    <p class="text-center mt-4 text-gray-500">마음을 읽고 조언을 준비하고 있어요...</p>
+                </div>
+                <div id="counseling-result" class="bg-blue-50 p-6 rounded-xl border border-blue-200 shadow-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
+                    <!-- 결과 텍스트가 여기에 표시됩니다. -->
+                </div>
+                <div id="status-message" class="mt-4 p-4 rounded-xl text-center font-semibold hidden"></div>
+            </div>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+        document.addEventListener('DOMContentLoaded', () => {
+            window.firebaseInit();
+            
+            const startCounselingBtn = document.getElementById('start-counseling-btn');
+            const studentInfoSection = document.getElementById('student-info-section');
+            const counselingContentSection = document.getElementById('counseling-content-section');
+            const categoryButtons = document.querySelectorAll('.btn-category');
+            const concernTextarea = document.getElementById('concern-text');
+            const submitBtn = document.getElementById('submit-btn');
+            const resultSection = document.getElementById('result-section');
+            const counselingResultDiv = document.getElementById('counseling-result');
+            const loadingSpinner = document.getElementById('loading');
+            const toggleTeacherModeBtn = document.getElementById('toggle-teacher-mode');
+            const teacherModeSection = document.getElementById('teacher-mode-section');
+            const teacherEditConcern = document.getElementById('teacher-edit-concern');
+            const teacherEditTextarea = document.getElementById('teacher-edit-textarea');
+            const saveTeacherEditBtn = document.getElementById('save-teacher-edit-btn');
+            const exportGoogleSheetsBtn = document.getElementById('export-google-sheets-btn');
+            const statusMessageDiv = document.getElementById('status-message');
+
+            let selectedCategory = null;
+            let isTeacherMode = false;
+            let currentConcern = '';
+
+            startCounselingBtn.addEventListener('click', async () => {
+                const grade = document.getElementById('student-grade').value;
+                const studentClass = document.getElementById('student-class').value;
+                const name = document.getElementById('student-name').value;
+
+                if (grade.trim() === '' || studentClass.trim() === '' || name.trim() === '') {
+                    displayStatusMessage('모든 학생 정보를 입력해주세요.', 'bg-red-100 text-red-700');
+                    return;
+                }
+
+                await window.saveStudentInfo(grade, studentClass, name);
+                studentInfoSection.classList.add('hidden');
+                counselingContentSection.classList.remove('hidden');
+                displayStatusMessage('상담을 시작할 준비가 되었습니다!', 'bg-green-100 text-green-700');
+            });
+
+            categoryButtons.forEach(button => {
+                button.addEventListener('click', () => {
+                    categoryButtons.forEach(btn => btn.classList.remove('active', 'bg-blue-500', 'text-white'));
+                    button.classList.add('active', 'bg-blue-500', 'text-white');
+                    selectedCategory = button.dataset.category;
+                    resultSection.classList.add('hidden');
+                    counselingResultDiv.textContent = '';
+                });
+            });
+
+            const handleCounseling = async () => {
+                const userConcern = concernTextarea.value.trim();
+                
+                if (!selectedCategory) {
+                    displayStatusMessage('카테고리를 먼저 선택해주세요.', 'bg-red-100 text-red-700');
+                    return;
+                }
+                if (userConcern.length === 0) {
+                    displayStatusMessage('고민 내용을 작성해주세요.', 'bg-red-100 text-red-700');
+                    return;
+                }
+                
+                currentConcern = userConcern;
+                teacherEditConcern.value = currentConcern;
+                await window.saveCounselingData(selectedCategory, currentConcern);
+
+                resultSection.classList.remove('hidden');
+                counselingResultDiv.textContent = '';
+                loadingSpinner.classList.remove('hidden');
+
+                const systemPrompt = `
+                    당신은 중학교 3학년 학생들을 위한 전문적이고 친절한 학교 상담사입니다.
+                    학생의 고민에 대해 진심으로 공감하고, 현실적이고 따뜻한 조언을 제공해 주세요.
+                    고민 카테고리와 내용을 바탕으로 학생이 마음의 위안을 얻고, 스스로 해결책을 찾을 용기를 가질 수 있도록 도와주세요.
+                    친근하고 공감하는 말투를 사용해 주세요. (예: "정말 힘들었겠네요.", "괜찮아요, 다들 그런 고민을 한답니다.")
+                    너무 길지 않게 핵심적인 조언을 3~5문장으로 간결하게 정리해 주세요.
+                `;
+                const userQuery = `
+                    학생의 고민 카테고리: ${selectedCategory}
+                    학생의 고민 내용: ${userConcern}
+                `;
+
+                const maxRetries = 3;
+                let currentRetry = 0;
+                
+                while (currentRetry < maxRetries) {
+                    try {
+                        const payload = {
+                            contents: [{ parts: [{ text: userQuery }] }],
+                            systemInstruction: { parts: [{ text: systemPrompt }] },
+                        };
+                        const apiKey = "";
+                        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+                        const response = await fetch(apiUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+
+                        if (!response.ok) {
+                            throw new Error(`API error: ${response.statusText}`);
+                        }
+
+                        const result = await response.json();
+                        const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                        if (text) {
+                            counselingResultDiv.textContent = text;
+                            teacherEditTextarea.value = text;
+                            await window.saveEditedCounseling(text);
+                            break;
+                        } else {
+                            throw new Error('No content returned from API.');
+                        }
+
+                    } catch (error) {
+                        console.error('API 호출 실패:', error);
+                        currentRetry++;
+                        if (currentRetry >= maxRetries) {
+                            displayStatusMessage('죄송합니다. 상담에 실패했어요. 다시 시도해 주세요.', 'bg-red-100 text-red-700');
+                        } else {
+                            const delay = Math.pow(2, currentRetry) * 1000;
+                            await new Promise(res => setTimeout(res, delay));
+                        }
+                    }
+                }
+                
+                loadingSpinner.classList.add('hidden');
+            };
+
+            // 상태 메시지를 표시하는 함수
+            const displayStatusMessage = (message, colorClass) => {
+                statusMessageDiv.textContent = message;
+                statusMessageDiv.className = `mt-4 p-4 rounded-xl text-center font-semibold block ${colorClass}`;
+                setTimeout(() => {
+                    statusMessageDiv.classList.add('hidden');
+                }, 5000);
+            };
+
+            // 구글 스프레드시트 내보내기 기능을 트리거하는 함수 (백엔드 스크립트 필요)
+            const exportDataToSheets = async () => {
+                const EXPORT_URL = 'https://your-google-apps-script-url.run.app'; // <--- 이 URL을 실제 스크립트 URL로 변경하세요.
+                
+                displayStatusMessage('데이터를 스프레드시트로 내보내고 있습니다. 잠시만 기다려주세요...', 'bg-gray-100 text-gray-700');
+
+                try {
+                    const response = await fetch(EXPORT_URL, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({ userId: window.userId }), // 현재 사용자의 ID를 백엔드로 보냅니다.
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`Server responded with status: ${response.status}`);
+                    }
+
+                    const result = await response.json();
+                    if (result.success) {
+                        displayStatusMessage('데이터가 성공적으로 스프레드시트에 내보내졌습니다!', 'bg-green-100 text-green-700');
+                    } else {
+                        throw new Error(result.error || '내보내기 실패.');
+                    }
+                } catch (error) {
+                    console.error('스프레드시트 내보내기 오류:', error);
+                    displayStatusMessage(`스프레드시트 내보내기 실패: ${error.message}`, 'bg-red-100 text-red-700');
+                }
+            };
+
+            submitBtn.addEventListener('click', handleCounseling);
+            
+            concernTextarea.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    handleCounseling();
+                }
+            });
+
+            toggleTeacherModeBtn.addEventListener('click', () => {
+                isTeacherMode = !isTeacherMode;
+                if (isTeacherMode) {
+                    teacherModeSection.classList.remove('hidden');
+                    toggleTeacherModeBtn.textContent = '교사 편집 모드 닫기';
+                } else {
+                    teacherModeSection.classList.add('hidden');
+                    toggleTeacherModeBtn.textContent = '교사 편집 모드';
+                }
+            });
+
+            saveTeacherEditBtn.addEventListener('click', async () => {
+                const editedText = teacherEditTextarea.value;
+                await window.saveEditedCounseling(editedText);
+                displayStatusMessage('성공적으로 저장되었습니다!', 'bg-green-100 text-green-700');
+            });
+
+            // "스프레드시트로 내보내기" 버튼에 새로운 기능 연결
+            exportGoogleSheetsBtn.addEventListener('click', exportDataToSheets);
+        });
+    </script>
+</body>
+</html>
